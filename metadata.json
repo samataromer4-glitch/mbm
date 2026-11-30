@@ -1,0 +1,8 @@
+{
+  "name": "DhismoMart — Construction Materials Store, ERP & POS",
+  "description": "Integrated Construction Materials Storefront, Multi-Location ERP, Terminal-Bound POS, Customer Credit Ledger, ZAAD Integration and Double-Entry Accounting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
