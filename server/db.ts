@@ -13,6 +13,7 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
+  if (!salt || !/^[0-9a-f]{128}$/i.test(keyHex)) return false;
   const derived = crypto.scryptSync(password, salt, 64);
   const keyBuf = Buffer.from(keyHex, 'hex');
   if (derived.length !== keyBuf.length) return false;
@@ -23,7 +24,22 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
-export function initDatabase(dbPath?: string): DatabaseSync {
+export interface InitDatabaseOptions {
+  enableDemoSeed?: boolean;
+}
+
+export function isProductionEnvironment(): boolean {
+  return (process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
+}
+
+export function isDemoSeedRequested(options?: InitDatabaseOptions): boolean {
+  if (options?.enableDemoSeed !== undefined) {
+    return options.enableDemoSeed;
+  }
+  return (process.env.ENABLE_DEMO_SEED || '').trim().toLowerCase() === 'true';
+}
+
+export function initDatabase(dbPath?: string, options?: InitDatabaseOptions): DatabaseSync {
   const resolvedPath =
     dbPath ??
     process.env.DATABASE_PATH ??
@@ -50,7 +66,7 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       expense_approval_threshold_cents INTEGER NOT NULL DEFAULT 50000,
       delivery_fee_cents INTEGER NOT NULL DEFAULT 1500,
       free_delivery_threshold_cents INTEGER NOT NULL DEFAULT 25000,
-      receipt_footer TEXT NOT NULL DEFAULT 'Mahadsanid! DhismoMart — Agabka Dhismaha ee Tayada Sare.'
+      receipt_footer TEXT NOT NULL DEFAULT 'Mahadsanid! MBM Maasha Allah Building Materials — Build Better, Build Stronger.'
     );
 
     CREATE TABLE IF NOT EXISTS branches (
@@ -687,7 +703,21 @@ export function initDatabase(dbPath?: string): DatabaseSync {
       END;
   `);
 
-  seedInitialData(db);
+  const ownerCount = (db.prepare(`SELECT COUNT(*) as c FROM users WHERE role_id = 'role-owner'`).get() as { c: number }).c;
+  if (ownerCount <= 1) {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_owner ON users(role_id) WHERE role_id = 'role-owner';`);
+  }
+
+  ensureBaselineSystemData(db);
+
+  if (isDemoSeedRequested(options)) {
+    if (isProductionEnvironment()) {
+      console.warn('[SECURITY] Demo data seeding is strictly disabled in production (ENABLE_DEMO_SEED ignored).');
+    } else {
+      seedDemoData(db);
+    }
+  }
+
   return db;
 }
 
@@ -703,18 +733,20 @@ export const LOC_DAMAGED_ID = 'loc-damaged';
 export const TERM_KM4_ID = 'term-km4-01';
 export const TERM_BAK_ID = 'term-bak-01';
 
-function seedInitialData(db: DatabaseSync): void {
-  const existing = db.prepare('SELECT id FROM companies WHERE id = ?').get(COMPANY_ID) as { id: string } | undefined;
-  if (existing) return;
-
-  const now = new Date().toISOString();
-  const daysAgo = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
+function ensureBaselineSystemData(db: DatabaseSync): void {
+  const existing = db.prepare('SELECT id, name FROM companies WHERE id = ?').get(COMPANY_ID) as { id: string; name: string } | undefined;
+  if (existing) {
+    if (existing.name.includes('DhismoMart')) {
+      db.prepare(`UPDATE companies SET name = 'Maasha Allah Building Materials (MBM)', receipt_footer = 'Mahadsanid! MBM Maasha Allah Building Materials — Build Better, Build Stronger.' WHERE id = ?`).run(COMPANY_ID);
+    }
+    return;
+  }
 
   db.exec('BEGIN IMMEDIATE;');
   try {
     db.prepare(`
       INSERT INTO companies (id, name, currency, timezone, allow_negative_stock, valuation_method, expense_approval_threshold_cents, delivery_fee_cents, free_delivery_threshold_cents)
-      VALUES (?, 'DhismoMart Building Materials Ltd', 'USD', 'Africa/Mogadishu', 0, 'WEIGHTED_AVERAGE', 50000, 1500, 30000)
+      VALUES (?, 'Maasha Allah Building Materials (MBM)', 'USD', 'Africa/Mogadishu', 0, 'WEIGHTED_AVERAGE', 50000, 1500, 30000)
     `).run(COMPANY_ID);
 
     // 2 Branches
@@ -755,7 +787,7 @@ function seedInitialData(db: DatabaseSync): void {
     }
 
     const roleDefs: Array<{ id: string; key: string; name: string; desc: string; perms: string[] }> = [
-      { id: 'role-owner', key: 'owner', name: 'Owner', desc: 'Full system access, MFA & approvals', perms: allPerms },
+      { id: 'role-owner', key: 'owner', name: 'Owner', desc: 'Full system access, Secondary Verification PIN & approvals (TOTP/WebAuthn pending)', perms: allPerms },
       { id: 'role-admin', key: 'admin', name: 'Admin', desc: 'Operations, catalog, inventory & staff assignments', perms: allPerms.filter(p => p !== 'settings.manage') },
       {
         id: 'role-branch-mgr', key: 'branch_manager', name: 'Branch Manager', desc: 'Assigned branch POS, sessions, reports & transfers',
@@ -787,7 +819,68 @@ function seedInitialData(db: DatabaseSync): void {
       }
     }
 
-    // Seed Customers (including credit contractors & online customer)
+    // Baseline Categories
+    const cats = [
+      ['cat-cement', 'Cement & Concrete', 'cement-concrete', 1],
+      ['cat-steel', 'Steel & Rebar', 'steel-rebar', 2],
+      ['cat-timber', 'Timber & Plywood', 'timber-plywood', 3],
+      ['cat-plumbing', 'Pipes & Plumbing', 'pipes-plumbing', 4],
+      ['cat-roofing', 'Roofing & Cladding', 'roofing-cladding', 5],
+      ['cat-finishing', 'Masonry & Finishing', 'masonry-finishing', 6],
+    ] as const;
+    for (const [id, name, slug, order] of cats) {
+      db.prepare(`INSERT INTO categories (id, company_id, name, slug, sort_order) VALUES (?, ?, ?, ?, ?)`).run(id, COMPANY_ID, name, slug, order);
+    }
+
+    // Baseline Chart of Accounts
+    const accounts = [
+      ['acc-1000', '1000', 'Cash on Hand', 'ASSET', 'DEBIT'],
+      ['acc-1010', '1010', 'ZAAD Merchant Clearing', 'ASSET', 'DEBIT'],
+      ['acc-1100', '1100', 'Accounts Receivable', 'ASSET', 'DEBIT'],
+      ['acc-1200', '1200', 'Inventory Asset', 'ASSET', 'DEBIT'],
+      ['acc-2000', '2000', 'Accounts Payable', 'LIABILITY', 'CREDIT'],
+      ['acc-3000', '3000', 'Owner Equity & Opening Capital', 'EQUITY', 'CREDIT'],
+      ['acc-4000', '4000', 'Sales Revenue', 'REVENUE', 'CREDIT'],
+      ['acc-4100', '4100', 'Sales Returns & Allowances', 'REVENUE', 'DEBIT'],
+      ['acc-5000', '5000', 'Cost of Goods Sold (COGS)', 'COGS', 'DEBIT'],
+      ['acc-6000', '6000', 'Operating Expenses', 'EXPENSE', 'DEBIT'],
+      ['acc-6100', '6100', 'Inventory Shrinkage & Adjustments', 'EXPENSE', 'DEBIT'],
+    ] as const;
+    for (const [id, code, name, type, side] of accounts) {
+      db.prepare(`INSERT INTO accounts (id, company_id, code, name, account_type, normal_side) VALUES (?, ?, ?, ?, ?, ?)`).run(id, COMPANY_ID, code, name, type, side);
+    }
+
+    // Baseline Expense Categories
+    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-fuel', ?, 'Transport & Delivery Fuel')`).run(COMPANY_ID);
+    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-rent', ?, 'Warehouse & Branch Rent')`).run(COMPANY_ID);
+    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-util', ?, 'Electricity & Utilities')`).run(COMPANY_ID);
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
+export function seedDemoData(db: DatabaseSync): { seeded: boolean; reason?: string } {
+  if (isProductionEnvironment()) {
+    throw new Error('Demo seeding is strictly prohibited in production.');
+  }
+
+  ensureBaselineSystemData(db);
+
+  const userCount = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
+  const productCount = (db.prepare('SELECT COUNT(*) as c FROM products').get() as { c: number }).c;
+  if (userCount > 0 || productCount > 0) {
+    return { seeded: false, reason: 'Database already contains user or product records; existing data preserved.' };
+  }
+
+  const now = new Date().toISOString();
+  const daysAgo = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    // Demo Customers (including credit contractors & online customer)
     const cust1 = 'cust-barwaaqo';
     const cust2 = 'cust-banaadir';
     const cust3 = 'cust-amina';
@@ -804,7 +897,7 @@ function seedInitialData(db: DatabaseSync): void {
       VALUES (?, ?, 'Amina Hassan Mohamed', '+252 61 555 0303', 'amina@customer.so', 'Taleex, Hodan, Muqdisho', 0, 0, ?)
     `).run(cust3, COMPANY_ID, daysAgo(20));
 
-    // Seed Users (deterministic demo credentials for testing every role cleanly)
+    // Demo Users (development & test only)
     const demoPassHash = hashPassword('Dhismo@2026');
     const ownerMfaHash = hashPassword('2026');
     const users = [
@@ -829,20 +922,7 @@ function seedInitialData(db: DatabaseSync): void {
       }
     }
 
-    // Categories
-    const cats = [
-      ['cat-cement', 'Cement & Concrete', 'cement-concrete', 1],
-      ['cat-steel', 'Steel & Rebar', 'steel-rebar', 2],
-      ['cat-timber', 'Timber & Plywood', 'timber-plywood', 3],
-      ['cat-plumbing', 'Pipes & Plumbing', 'pipes-plumbing', 4],
-      ['cat-roofing', 'Roofing & Cladding', 'roofing-cladding', 5],
-      ['cat-finishing', 'Masonry & Finishing', 'masonry-finishing', 6],
-    ] as const;
-    for (const [id, name, slug, order] of cats) {
-      db.prepare(`INSERT INTO categories (id, company_id, name, slug, sort_order) VALUES (?, ?, ?, ?, ?)`).run(id, COMPANY_ID, name, slug, order);
-    }
-
-    // Products (first 5 use our generated studio photos; items 6-8 use clean architectural schematics in UI)
+    // Demo Products
     const products = [
       {
         id: 'prod-cem-425',
@@ -981,24 +1061,6 @@ function seedInitialData(db: DatabaseSync): void {
       },
     ];
 
-    // Chart of Accounts
-    const accounts = [
-      ['acc-1000', '1000', 'Cash on Hand', 'ASSET', 'DEBIT'],
-      ['acc-1010', '1010', 'ZAAD Merchant Clearing', 'ASSET', 'DEBIT'],
-      ['acc-1100', '1100', 'Accounts Receivable', 'ASSET', 'DEBIT'],
-      ['acc-1200', '1200', 'Inventory Asset', 'ASSET', 'DEBIT'],
-      ['acc-2000', '2000', 'Accounts Payable', 'LIABILITY', 'CREDIT'],
-      ['acc-3000', '3000', 'Owner Equity & Opening Capital', 'EQUITY', 'CREDIT'],
-      ['acc-4000', '4000', 'Sales Revenue', 'REVENUE', 'CREDIT'],
-      ['acc-4100', '4100', 'Sales Returns & Allowances', 'REVENUE', 'DEBIT'],
-      ['acc-5000', '5000', 'Cost of Goods Sold (COGS)', 'COGS', 'DEBIT'],
-      ['acc-6000', '6000', 'Operating Expenses', 'EXPENSE', 'DEBIT'],
-      ['acc-6100', '6100', 'Inventory Shrinkage & Adjustments', 'EXPENSE', 'DEBIT'],
-    ] as const;
-    for (const [id, code, name, type, side] of accounts) {
-      db.prepare(`INSERT INTO accounts (id, company_id, code, name, account_type, normal_side) VALUES (?, ?, ?, ?, ?, ?)`).run(id, COMPANY_ID, code, name, type, side);
-    }
-
     let openingInventoryValueCents = 0;
 
     for (const p of products) {
@@ -1059,17 +1121,16 @@ function seedInitialData(db: DatabaseSync): void {
     db.prepare(`INSERT INTO purchase_order_items (id, po_id, product_id, ordered_qty_milli, received_qty_milli, unit_cost_cents) VALUES ('poi-seed-1', 'po-seed-001', 'prod-cem-425', 500000, 0, 680)`).run();
     db.prepare(`INSERT INTO purchase_order_items (id, po_id, product_id, ordered_qty_milli, received_qty_milli, unit_cost_cents) VALUES ('poi-seed-2', 'po-seed-001', 'prod-reb-12', 400000, 0, 720)`).run();
 
-    // Seed an Open POS Session at KM4 & a Historical Closed Session + Sample Sales & Receivables
+    // Seed an Open POS Session at KM4 & Sample Credit Sale
     const openSessId = 'sess-km4-open';
     db.prepare(`
       INSERT INTO pos_sessions (id, company_id, terminal_id, branch_id, stock_location_id, cashier_id, status, opening_cash_cents, cash_in_cents, cash_out_cents, expected_cash_cents, opened_at)
       VALUES (?, ?, ?, ?, ?, 'user-cashier-km4', 'open', 50000, 0, 0, 50000, ?)
     `).run(openSessId, COMPANY_ID, TERM_KM4_ID, BRANCH_1_ID, LOC_BR1_ID, daysAgo(0));
 
-    // Seed a Credit Sale to Barwaaqo Construction Co. (25 days ago, so it shows in 0-30 aging bucket)
     const creditSaleId = 'sale-seed-credit-1';
-    const creditTotalCents = 185000; // $1,850.00
-    const creditCogsCents = 148000; // $1,480.00
+    const creditTotalCents = 185000;
+    const creditCogsCents = 148000;
     db.prepare(`
       INSERT INTO sales (id, company_id, sale_number, channel, branch_id, stock_location_id, pos_session_id, terminal_id, cashier_id, customer_id, subtotal_cents, discount_cents, total_cents, paid_cents, credit_cents, status, created_at)
       VALUES (?, ?, 'POS-KM4-2026001', 'POS', ?, ?, ?, ?, 'user-cashier-km4', ?, ?, 0, ?, 0, ?, 'posted', ?)
@@ -1097,11 +1158,7 @@ function seedInitialData(db: DatabaseSync): void {
     db.prepare(`INSERT INTO journal_lines (id, journal_entry_id, account_id, debit_cents, credit_cents, memo) VALUES (?, ?, 'acc-5000', ?, 0, 'COGS — Deformed Rebar 12mm')`).run(newId(), jeSale1, creditCogsCents);
     db.prepare(`INSERT INTO journal_lines (id, journal_entry_id, account_id, debit_cents, credit_cents, memo) VALUES (?, ?, 'acc-1200', 0, ?, 'Inventory relief')`).run(newId(), jeSale1, creditCogsCents);
 
-    // Seed Expense Categories & Sample Posted Expense
-    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-fuel', ?, 'Transport & Delivery Fuel')`).run(COMPANY_ID);
-    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-rent', ?, 'Warehouse & Branch Rent')`).run(COMPANY_ID);
-    db.prepare(`INSERT INTO expense_categories (id, company_id, name) VALUES ('expcat-util', ?, 'Electricity & Utilities')`).run(COMPANY_ID);
-
+    // Seed Sample Posted Expense
     const expId = 'exp-seed-001';
     db.prepare(`
       INSERT INTO expenses (id, company_id, expense_number, category_id, branch_id, vendor_name, payment_method, amount_cents, expense_date, notes, status, created_by, approved_by, posted_by, created_at)
@@ -1115,7 +1172,7 @@ function seedInitialData(db: DatabaseSync): void {
     db.prepare(`INSERT INTO journal_lines (id, journal_entry_id, account_id, debit_cents, credit_cents, memo) VALUES (?, ?, 'acc-6000', 24000, 0, 'Utilities — Laanta 1 KM4')`).run(newId(), jeExp);
     db.prepare(`INSERT INTO journal_lines (id, journal_entry_id, account_id, debit_cents, credit_cents, memo) VALUES (?, ?, 'acc-1010', 0, 24000, 'Paid via ZAAD')`).run(newId(), jeExp);
 
-    // Seed 1 Paid Online Order ready for fulfillment in ERP (with active stock reservation)
+    // Seed 1 Paid Online Order ready for fulfillment in ERP
     const ordId = 'ord-seed-001';
     const ordNum = 'DM-2026-1001';
     const payRef = 'ZAAD-REF-1001';
@@ -1148,12 +1205,194 @@ function seedInitialData(db: DatabaseSync): void {
 
     db.prepare(`
       INSERT INTO audit_logs (id, company_id, actor_id, actor_name, action, record_type, record_id, after_json, created_at)
-      VALUES (?, ?, 'user-owner', 'Eng. Farah Warsame (Owner)', 'SYSTEM_INITIALIZED', 'company', ?, '{"currency":"USD","branches":2}', ?)
+      VALUES (?, ?, 'user-owner', 'Eng. Farah Warsame (Owner)', 'DEMO_DATA_SEEDED', 'company', ?, '{"currency":"USD","branches":2}', ?)
     `).run(newId(), COMPANY_ID, COMPANY_ID, daysAgo(60));
 
     db.exec('COMMIT;');
+    return { seeded: true };
   } catch (err) {
     db.exec('ROLLBACK;');
     throw err;
   }
+}
+
+export class OwnerBootstrapError extends Error {
+  status: number;
+  code: string;
+  constructor(message: string, status = 400, code = 'BOOTSTRAP_ERROR') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function hasOwnerAccount(db: DatabaseSync): boolean {
+  const row = db.prepare(`
+    SELECT u.id
+    FROM users u
+    JOIN roles r ON r.id = u.role_id
+    WHERE r.key = 'owner'
+    LIMIT 1
+  `).get() as { id: string } | undefined;
+  return Boolean(row);
+}
+
+const DISALLOWED_PASSWORDS = new Set([
+  'dhismo@2026',
+  'password123!',
+  'admin@123456',
+  'owner@123456',
+  'qwerty12345!',
+]);
+
+const DISALLOWED_PINS = new Set([
+  '2026',
+  '000000',
+  '111111',
+  '123456',
+  '654321',
+  '012345',
+  '12345678',
+  '20262026',
+]);
+
+export function validateStrongPassword(password: string): string | null {
+  if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
+    return 'Password must be between 10 and 128 characters.';
+  }
+  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return 'Password must include uppercase, lowercase, a number, and a special character.';
+  }
+  if (DISALLOWED_PASSWORDS.has(password.toLowerCase())) {
+    return 'Password is too weak or matches a known default credential.';
+  }
+  return null;
+}
+
+// NOTE: Password + static Secondary Verification PIN are both knowledge factors.
+// True multi-factor authentication (TOTP or WebAuthn) is still required for full MFA compliance.
+export function validateSecondaryPin(pin: string): string | null {
+  const trimmed = typeof pin === 'string' ? pin.trim() : '';
+  if (!/^\d{6,12}$/.test(trimmed)) {
+    return 'Secondary Verification PIN must be 6 to 12 digits.';
+  }
+  if (/^(\d)\1+$/.test(trimmed) || DISALLOWED_PINS.has(trimmed)) {
+    return 'Secondary Verification PIN is too predictable. Choose a stronger numeric PIN.';
+  }
+  return null;
+}
+
+export const validateMfaPin = validateSecondaryPin;
+
+export interface BootstrapOwnerInput {
+  email: string;
+  fullName: string;
+  phone?: string;
+  password: string;
+  mfaPin: string;
+}
+
+export function bootstrapInitialOwner(db: DatabaseSync, input: BootstrapOwnerInput): { userId: string; email: string } {
+  ensureBaselineSystemData(db);
+
+  const email = input.email.trim().toLowerCase();
+  const fullName = input.fullName.trim();
+  const phone = input.phone?.trim() || null;
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new OwnerBootstrapError('A valid Owner email address is required.', 400, 'VALIDATION_ERROR');
+  }
+  if (fullName.length < 2 || fullName.length > 120) {
+    throw new OwnerBootstrapError('Owner full name must be between 2 and 120 characters.', 400, 'VALIDATION_ERROR');
+  }
+
+  const pwdErr = validateStrongPassword(input.password);
+  if (pwdErr) {
+    throw new OwnerBootstrapError(pwdErr, 400, 'WEAK_PASSWORD');
+  }
+
+  const pinErr = validateSecondaryPin(input.mfaPin);
+  if (pinErr) {
+    throw new OwnerBootstrapError(pinErr, 400, 'WEAK_SECONDARY_PIN');
+  }
+
+  const userId = newId();
+  const now = new Date().toISOString();
+  const passHash = hashPassword(input.password);
+  const secondaryPinHash = hashPassword(input.mfaPin.trim());
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    if (hasOwnerAccount(db)) {
+      throw new OwnerBootstrapError('An Owner account already exists. Initial bootstrap can only run once.', 409, 'OWNER_EXISTS');
+    }
+
+    const existingEmail = db.prepare(`SELECT id FROM users WHERE lower(email) = lower(?)`).get(email) as { id: string } | undefined;
+    if (existingEmail) {
+      throw new OwnerBootstrapError('Email is already registered to another user.', 409, 'EMAIL_EXISTS');
+    }
+
+    db.prepare(`
+      INSERT INTO users (id, company_id, email, full_name, phone, password_hash, role_id, mfa_enabled, mfa_pin_hash, customer_id, is_active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'role-owner', 1, ?, NULL, 1, ?)
+    `).run(userId, COMPANY_ID, email, fullName, phone, passHash, secondaryPinHash, now);
+
+    db.prepare(`INSERT INTO user_branch_assignments (user_id, branch_id) VALUES (?, ?)`).run(userId, BRANCH_1_ID);
+    db.prepare(`INSERT INTO user_branch_assignments (user_id, branch_id) VALUES (?, ?)`).run(userId, BRANCH_2_ID);
+    db.prepare(`INSERT INTO user_terminal_assignments (user_id, terminal_id) VALUES (?, ?)`).run(userId, TERM_KM4_ID);
+    db.prepare(`INSERT INTO user_terminal_assignments (user_id, terminal_id) VALUES (?, ?)`).run(userId, TERM_BAK_ID);
+
+    db.prepare(`
+      INSERT INTO audit_logs (id, company_id, actor_id, actor_name, action, record_type, record_id, after_json, created_at)
+      VALUES (?, ?, ?, ?, 'OWNER_BOOTSTRAPPED', 'user', ?, ?, ?)
+    `).run(newId(), COMPANY_ID, userId, fullName, userId, JSON.stringify({ role: 'owner', secondaryPinConfigured: true }), now);
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    if (err instanceof OwnerBootstrapError) {
+      throw err;
+    }
+    const msg = (err as Error).message || '';
+    if (/UNIQUE constraint failed/i.test(msg) && /role_id|idx_users_single_owner/i.test(msg)) {
+      throw new OwnerBootstrapError('An Owner account already exists. Initial bootstrap can only run once.', 409, 'OWNER_EXISTS');
+    }
+    throw err;
+  }
+
+  return { userId, email };
+}
+
+export function bootstrapOwnerFromEnv(db: DatabaseSync): { status: 'skipped' | 'already_exists' | 'created'; userId?: string } {
+  const email = process.env.INITIAL_OWNER_EMAIL?.trim() || '';
+  const password = process.env.INITIAL_OWNER_PASSWORD || '';
+  const secondaryPin = (process.env.INITIAL_OWNER_SECONDARY_PIN ?? process.env.INITIAL_OWNER_MFA_PIN)?.trim() || '';
+  const fullName = process.env.INITIAL_OWNER_NAME?.trim() || 'System Owner';
+  const phone = process.env.INITIAL_OWNER_PHONE?.trim() || undefined;
+
+  if (!email && !password && !secondaryPin) {
+    return { status: 'skipped' };
+  }
+
+  if (hasOwnerAccount(db)) {
+    return { status: 'already_exists' };
+  }
+
+  if (!email || !password || !secondaryPin) {
+    throw new OwnerBootstrapError(
+      'INITIAL_OWNER_EMAIL, INITIAL_OWNER_PASSWORD, and INITIAL_OWNER_SECONDARY_PIN must all be provided together.',
+      400,
+      'VALIDATION_ERROR',
+    );
+  }
+
+  const created = bootstrapInitialOwner(db, {
+    email,
+    fullName,
+    phone,
+    password,
+    mfaPin: secondaryPin,
+  });
+
+  return { status: 'created', userId: created.userId };
 }

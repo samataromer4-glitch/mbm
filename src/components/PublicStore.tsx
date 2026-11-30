@@ -286,13 +286,21 @@ export function PublicStore({
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-6 py-4">
-          {/* Zone 1: Single-line Brand Wordmark */}
+          {/* Zone 1: Single-line Brand Wordmark & Logo */}
           <button
             type="button"
             onClick={() => setView('catalog')}
-            className="text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-3 whitespace-nowrap shrink-0 cursor-pointer text-left"
           >
-            DhismoMart
+            <img
+              src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+              alt="MBM Maasha Allah Building Materials"
+              className="h-10 w-auto rounded object-contain bg-white"
+            />
+            <span className="flex flex-col leading-none">
+              <span className="text-base font-bold tracking-tight text-[#0A2E6E]">Maasha Allah</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-600">Building Materials</span>
+            </span>
           </button>
 
           {/* Zone 2: 4 Concise Single-Line Nav Links */}
@@ -362,11 +370,11 @@ export function PublicStore({
             <section className="border-b border-slate-200 bg-white">
               <div className="mx-auto grid max-w-7xl grid-cols-1 lg:grid-cols-12 items-stretch gap-8 px-6 py-10 lg:py-14">
                 <div className="lg:col-span-6 flex flex-col justify-center">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-blue-700 mb-3">
-                    Hal Shirkad · Laba Laamood · Muqdisho
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#0A2E6E] mb-3">
+                    MBM · Maasha Allah Building Materials · Muqdisho
                   </p>
                   <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
-                    Agabka Dhismaha ee Tayada Sare
+                    Build Better, Build Stronger
                   </h1>
                   <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
                     Structural Portland cement, BS 4449 steel rebar, marine plywood, Schedule 40 plumbing, and galvanized roofing supplied directly in USD with ZAAD checkout and site delivery.
@@ -374,7 +382,7 @@ export function PublicStore({
                   <div className="mt-7 flex flex-wrap items-center gap-4">
                     <a
                       href="#catalog-grid"
-                      className="inline-flex items-center gap-2 rounded-md bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
+                      className="inline-flex items-center gap-2 rounded-md bg-[#0A2E6E] px-5 py-3 text-sm font-semibold text-white hover:bg-blue-900 transition-colors"
                     >
                       <span>Browse Materials</span>
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -392,7 +400,7 @@ export function PublicStore({
                   <div className="h-full min-h-[260px] overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                     <img
                       src="/src/assets/images/hero_construction_yard_1796049754156.jpg"
-                      alt="DhismoMart central construction materials warehouse with cement pallets, rebar racks, and structural timber"
+                      alt="Maasha Allah Building Materials central warehouse with cement pallets, rebar racks, and structural timber"
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
@@ -756,7 +764,14 @@ export function PublicStore({
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 bg-white py-8 px-6">
         <div className="mx-auto flex max-w-7xl flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <p>DhismoMart Building Materials Ltd · Muqdisho · USD Only · Africa/Mogadishu</p>
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+              alt="MBM Maasha Allah Building Materials"
+              className="h-8 w-auto rounded object-contain"
+            />
+            <p>Maasha Allah Building Materials (MBM) · Build Better, Build Stronger · Muqdisho · USD Only</p>
+          </div>
           <div className="flex items-center gap-4">
             <button type="button" onClick={() => setView('track')} className="hover:text-slate-900">Track Order</button>
             <button type="button" onClick={handleStaffPortalClick} className="hover:text-slate-900">

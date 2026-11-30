@@ -107,9 +107,16 @@ export function ErpConsole({ authUser, onSwitchWorkspace, onLogout }: ErpConsole
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
       {/* 256px Fixed Sidebar */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-6 py-4">
-          <span className="text-lg font-bold tracking-tight text-slate-900">DhismoMart ERP</span>
-          <p className="mt-0.5 text-xs text-slate-500 truncate">{authUser.fullName}</p>
+        <div className="border-b border-slate-200 px-5 py-4 flex items-center gap-3">
+          <img
+            src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+            alt="MBM Maasha Allah Building Materials"
+            className="h-10 w-auto rounded object-contain bg-white shrink-0"
+          />
+          <div className="min-w-0">
+            <span className="block text-base font-bold tracking-tight text-[#0A2E6E] truncate">MBM ERP</span>
+            <p className="mt-0.5 text-xs text-slate-500 truncate">{authUser.fullName}</p>
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto p-3 space-y-0.5" aria-label="ERP navigation">
@@ -160,7 +167,7 @@ export function ErpConsole({ authUser, onSwitchWorkspace, onLogout }: ErpConsole
         {/* Top Breadcrumb Bar */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3.5">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">DhismoMart ERP</span>
+            <span className="text-slate-500">Maasha Allah (MBM) ERP</span>
             <span className="text-slate-300">/</span>
             <h1 className="font-semibold text-slate-900">{currentLabel}</h1>
           </div>

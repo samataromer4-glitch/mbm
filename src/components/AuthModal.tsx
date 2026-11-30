@@ -10,22 +10,13 @@ interface AuthModalProps {
   defaultTargetLabel?: string;
 }
 
-const DEMO_ACCOUNTS = [
-  { label: 'Owner (MFA)', email: 'owner@dhismomart.so', roleHint: 'Full ERP, Approvals, Audit', needsMfa: true },
-  { label: 'Branch 1 Manager', email: 'manager.km4@dhismomart.so', roleHint: 'Laanta 1 KM4 Scope', needsMfa: false },
-  { label: 'Cashier (KM4)', email: 'cashier.km4@dhismomart.so', roleHint: 'POS-KM4-01 Terminal', needsMfa: false },
-  { label: 'Cashier (Bakaaraha)', email: 'cashier.bak@dhismomart.so', roleHint: 'POS-BAK-01 Terminal', needsMfa: false },
-  { label: 'Inventory Staff', email: 'inventory@dhismomart.so', roleHint: 'Stock, Transfers, Fulfillment', needsMfa: false },
-  { label: 'Accountant (MFA)', email: 'accountant@dhismomart.so', roleHint: 'Journals, Receivables, P&L', needsMfa: true },
-  { label: 'Customer Account', email: 'amina@customer.so', roleHint: 'Storefront Order History', needsMfa: false },
-];
-
 export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('owner@dhismomart.so');
-  const [password, setPassword] = useState('Dhismo@2026');
-  const [mfaPin, setMfaPin] = useState('2026');
-  const [showMfaField, setShowMfaField] = useState(true);
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [secondaryPin, setSecondaryPin] = useState('');
+  const [showSecondaryPinField, setShowSecondaryPinField] = useState(false);
 
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
@@ -38,52 +29,42 @@ export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }
 
   if (!open) return null;
 
+  function resetSensitiveInputs() {
+    setPassword('');
+    setSecondaryPin('');
+    setRegPassword('');
+    setShowSecondaryPinField(false);
+    setError(null);
+  }
+
+  function handleClose() {
+    resetSensitiveInputs();
+    onClose();
+  }
+
   async function handleLoginSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
+      const trimmedPin = secondaryPin.trim();
       const res = await apiRequest<{ token: string; user: AuthUserDTO }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
           email,
           password,
-          mfaPin: showMfaField ? mfaPin : undefined,
+          mfaPin: trimmedPin ? trimmedPin : undefined,
         }),
       });
       setAuthToken(res.token);
+      resetSensitiveInputs();
+      setEmail('');
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.mfaRequired) {
-        setShowMfaField(true);
+        setShowSecondaryPinField(true);
       }
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleQuickSignIn(acc: (typeof DEMO_ACCOUNTS)[number]) {
-    setEmail(acc.email);
-    setPassword('Dhismo@2026');
-    setShowMfaField(acc.needsMfa);
-    setMfaPin(acc.needsMfa ? '2026' : '');
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiRequest<{ token: string; user: AuthUserDTO }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: acc.email,
-          password: 'Dhismo@2026',
-          mfaPin: acc.needsMfa ? '2026' : undefined,
-        }),
-      });
-      setAuthToken(res.token);
-      onAuthenticated(res.user);
-      onClose();
-    } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
@@ -106,6 +87,7 @@ export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }
         }),
       });
       setAuthToken(res.token);
+      resetSensitiveInputs();
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
@@ -124,17 +106,24 @@ export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }
     >
       <div className="w-full max-w-lg rounded-lg border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div>
-            <h2 id="auth-modal-title" className="text-lg font-semibold text-slate-900">
-              {mode === 'login' ? 'Sign In to DhismoMart' : 'Create Customer Account'}
-            </h2>
-            {defaultTargetLabel && (
-              <p className="text-xs text-slate-500 mt-0.5">Destination: {defaultTargetLabel}</p>
-            )}
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+              alt="MBM Maasha Allah Building Materials"
+              className="h-10 w-auto rounded object-contain bg-white"
+            />
+            <div>
+              <h2 id="auth-modal-title" className="text-lg font-semibold text-slate-900">
+                {mode === 'login' ? 'Sign In to MBM' : 'Create Customer Account'}
+              </h2>
+              {defaultTargetLabel && (
+                <p className="text-xs text-slate-500 mt-0.5">Destination: {defaultTargetLabel}</p>
+              )}
+            </div>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close sign in dialog"
             className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
@@ -167,83 +156,80 @@ export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }
           )}
 
           {mode === 'login' ? (
-            <>
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <form onSubmit={handleLoginSubmit} className="space-y-4" autoComplete="off">
+              <div>
+                <label htmlFor="login-email" className="block text-sm font-medium text-slate-700 mb-1">
+                  Email address
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  autoComplete="username"
+                  placeholder="name@company.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="login-password" className="block text-sm font-medium text-slate-700 mb-1">
+                  Password
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
+                />
+              </div>
+
+              {showSecondaryPinField ? (
                 <div>
-                  <label htmlFor="login-email" className="block text-sm font-medium text-slate-700 mb-1">
-                    Email address
+                  <label htmlFor="login-secondary-pin" className="flex items-center gap-1.5 text-sm font-medium text-slate-700 mb-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                    <span>Secondary Verification PIN</span>
                   </label>
                   <input
-                    id="login-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
+                    id="login-secondary-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={secondaryPin}
+                    onChange={(e) => setSecondaryPin(e.target.value)}
+                    placeholder="Enter Secondary PIN"
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Secondary Verification PIN (knowledge factor; TOTP/WebAuthn MFA still required for full multi-factor authentication).
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="login-password" className="block text-sm font-medium text-slate-700 mb-1">
-                      Password
-                    </label>
-                    <input
-                      id="login-password"
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
-                    />
-                  </div>
-                  {showMfaField && (
-                    <div>
-                      <label htmlFor="login-mfa" className="flex items-center gap-1.5 text-sm font-medium text-slate-700 mb-1">
-                        <ShieldCheck className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
-                        <span>MFA PIN (Owner/Accountant)</span>
-                      </label>
-                      <input
-                        id="login-mfa"
-                        type="password"
-                        value={mfaPin}
-                        onChange={(e) => setMfaPin(e.target.value)}
-                        placeholder="2026"
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/20"
-                      />
-                    </div>
-                  )}
+              ) : (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowSecondaryPinField(true)}
+                    className="text-xs font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                  >
+                    Enter Secondary Verification PIN
+                  </button>
                 </div>
+              )}
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <Lock className="w-4 h-4" aria-hidden="true" />
-                  <span>{loading ? 'Signing in...' : 'Sign In'}</span>
-                </button>
-              </form>
-
-              <div className="mt-6 border-t border-slate-200 pt-4">
-                <p className="text-xs font-medium text-slate-500 mb-2.5">
-                  Demo role presets (verifies via server scrypt + RBAC):
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => handleQuickSignIn(acc)}
-                      className="flex flex-col items-start rounded-md border border-slate-200 px-3 py-2 text-left hover:border-blue-600 hover:bg-blue-50/50 transition-colors"
-                    >
-                      <span className="text-xs font-semibold text-slate-900">{acc.label}</span>
-                      <span className="text-[11px] text-slate-500">{acc.roleHint}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex w-full items-center justify-center gap-2 rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+              >
+                <Lock className="w-4 h-4" aria-hidden="true" />
+                <span>{loading ? 'Signing in...' : 'Sign In'}</span>
+              </button>
+            </form>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -267,7 +253,7 @@ export function AuthModal({ open, onClose, onAuthenticated, defaultTargetLabel }
                 </div>
                 <div>
                   <label htmlFor="reg-pass" className="block text-sm font-medium text-slate-700 mb-1">Password</label>
-                  <input id="reg-pass" type="password" minLength={6} required value={regPassword} onChange={(e) => setRegPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <input id="reg-pass" type="password" minLength={8} required value={regPassword} onChange={(e) => setRegPassword(e.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
                 </div>
               </div>
               <button

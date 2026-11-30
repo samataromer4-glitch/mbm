@@ -536,7 +536,7 @@ export function ErpFinanceAndAdmin({ section, authUser }: ErpFinanceProps) {
                   formatQty(Number(r.available_milli)),
                   (Number(r.value_cents) / 100).toFixed(2),
                 ]);
-                exportCsv('dhismomart-inventory-valuation.csv', ['Location', 'SKU', 'Product', 'OnHand', 'Reserved', 'Available', 'ValueUSD'], rows);
+                exportCsv('mbm-inventory-valuation.csv', ['Location', 'SKU', 'Product', 'OnHand', 'Reserved', 'Available', 'ValueUSD'], rows);
               }}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
@@ -710,7 +710,7 @@ export function ErpFinanceAndAdmin({ section, authUser }: ErpFinanceProps) {
                         <p className="font-medium text-slate-900">{String(u.full_name)}</p>
                         <p className="font-mono text-[11px] text-slate-500">{String(u.email)}</p>
                       </div>
-                      <span className="font-semibold text-blue-700">{String(u.role_name)} {Number(u.mfa_enabled) === 1 ? '(MFA)' : ''}</span>
+                      <span className="font-semibold text-blue-700">{String(u.role_name)} {Number(u.mfa_enabled) === 1 ? '(Secondary PIN)' : ''}</span>
                     </li>
                   ))}
                 </ul>

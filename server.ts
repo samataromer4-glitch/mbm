@@ -2,7 +2,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { initDatabase } from './server/db.ts';
+import { bootstrapOwnerFromEnv, initDatabase } from './server/db.ts';
 import { createApp } from './server/app.ts';
 
 dotenv.config();
@@ -12,6 +12,12 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function bootstrap() {
   const db = initDatabase();
+  const ownerBootstrap = bootstrapOwnerFromEnv(db);
+  if (ownerBootstrap.status === 'created') {
+    console.log('Initial Owner account bootstrapped securely from environment variables.');
+  } else if (ownerBootstrap.status === 'already_exists') {
+    console.log('Owner bootstrap skipped: an Owner account already exists.');
+  }
   const app = createApp(db);
 
   if (!isProduction) {
@@ -32,7 +38,7 @@ async function bootstrap() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`DhismoMart platform listening on http://localhost:${PORT}`);
+    console.log(`MBM Maasha Allah Building Materials platform listening on http://localhost:${PORT}`);
   });
 }
 

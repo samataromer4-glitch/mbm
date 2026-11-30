@@ -424,8 +424,13 @@ export function PosTerminal({ authUser, onSwitchWorkspace, onLogout }: PosTermin
     <div className="min-h-screen flex flex-col bg-slate-100 text-slate-900">
       {/* Top POS Bar */}
       <header className="no-print flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3">
-        <div className="flex items-center gap-4">
-          <span className="text-lg font-bold text-slate-900 whitespace-nowrap">DhismoMart POS</span>
+        <div className="flex items-center gap-3">
+          <img
+            src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+            alt="MBM Maasha Allah Building Materials"
+            className="h-9 w-auto rounded object-contain bg-white"
+          />
+          <span className="text-lg font-bold text-[#0A2E6E] whitespace-nowrap">MBM POS</span>
           <span className="text-slate-300">|</span>
           <span className="text-xs font-medium text-slate-600">
             {authUser.fullName} · {authUser.roleName}
@@ -921,7 +926,13 @@ export function PosTerminal({ authUser, onSwitchWorkspace, onLogout }: PosTermin
 
             <div className="font-mono text-xs space-y-3 text-slate-800">
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <p className="text-sm font-bold text-slate-900">DHISMOMART BUILDING MATERIALS</p>
+                <img
+                  src="/assets/aistudio/WhatsApp_Image_2026-11-30_at_18.00.41_966f7ffb.jpeg"
+                  alt="MBM Maasha Allah Building Materials"
+                  className="mx-auto mb-2 h-14 w-auto object-contain"
+                />
+                <p className="text-sm font-bold text-slate-900">MAASHA ALLAH BUILDING MATERIALS (MBM)</p>
+                <p className="text-[11px] text-slate-500">Build Better, Build Stronger</p>
                 <p>{receipt.branch_name} ({receipt.terminal_code})</p>
                 <p>{receipt.branch_address}</p>
                 <p className="mt-1 font-semibold">Sale #{receipt.sale_number}</p>

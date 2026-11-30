@@ -3,12 +3,23 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
   attachAuthMiddleware,
+  getClientIp,
+  invalidateSession,
+  LoginRateLimiter,
   loginWithCredentials,
   requireAuth,
   requirePermission,
+  verifyConstantTimeToken,
   type AuthenticatedRequest,
 } from './auth.ts';
-import { COMPANY_ID, hashPassword, newId } from './db.ts';
+import {
+  bootstrapInitialOwner,
+  COMPANY_ID,
+  hashPassword,
+  hasOwnerAccount,
+  newId,
+  OwnerBootstrapError,
+} from './db.ts';
 import {
   getCustomerOutstandingCents,
   nextSequenceNumber,
@@ -44,8 +55,14 @@ import {
 } from './services/posAndErp.ts';
 import { getZaadConfig } from './zaadAdapter.ts';
 
-export function createApp(db: DatabaseSync) {
+export interface CreateAppOptions {
+  rateLimiter?: LoginRateLimiter;
+}
+
+export function createApp(db: DatabaseSync, options: CreateAppOptions = {}) {
   const app = express();
+  const rateLimiter = options.rateLimiter ?? new LoginRateLimiter();
+
   app.use(express.json({ limit: '1mb' }));
   app.use(attachAuthMiddleware(db));
 
@@ -58,20 +75,155 @@ export function createApp(db: DatabaseSync) {
   // ---------------------------------------------------------------------------
   // Auth & Session Routes
   // ---------------------------------------------------------------------------
+  function getConfiguredSetupToken(): string {
+    return (process.env.INITIAL_OWNER_SETUP_TOKEN || '').trim();
+  }
+
+  function readProvidedSetupToken(req: express.Request): string {
+    const headerVal = req.headers['x-owner-setup-token'];
+    if (typeof headerVal === 'string' && headerVal.trim()) {
+      return headerVal.trim();
+    }
+    if (typeof req.body?.setupToken === 'string' && req.body.setupToken.trim()) {
+      return req.body.setupToken.trim();
+    }
+    return '';
+  }
+
+  app.get('/api/auth/bootstrap-status', (req, res) => {
+    const configuredSecret = getConfiguredSetupToken();
+    const providedToken = readProvidedSetupToken(req);
+    if (!configuredSecret || !verifyConstantTimeToken(providedToken, configuredSecret)) {
+      res.status(404).json({ code: 'NOT_FOUND', message: 'Bootstrap status is unavailable.' });
+      return;
+    }
+    res.json({ needsOwnerBootstrap: !hasOwnerAccount(db) });
+  });
+
+  app.post('/api/auth/bootstrap-owner', (req, res) => {
+    const configuredSecret = getConfiguredSetupToken();
+    if (!configuredSecret) {
+      res.status(403).json({
+        code: 'BOOTSTRAP_DISABLED',
+        message: 'Initial owner bootstrap endpoint is disabled.',
+      });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    const limit = rateLimiter.check(clientIp, typeof req.body?.email === 'string' ? req.body.email : undefined);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds ?? 60));
+      res.status(429).json({
+        code: 'RATE_LIMITED',
+        message: 'Too many authentication attempts. Please wait and try again.',
+      });
+      return;
+    }
+
+    const providedToken = readProvidedSetupToken(req);
+    if (!verifyConstantTimeToken(providedToken, configuredSecret)) {
+      rateLimiter.recordFailure(clientIp);
+      res.status(403).json({
+        code: 'INVALID_SETUP_TOKEN',
+        message: 'Valid initial owner setup token is required.',
+      });
+      return;
+    }
+
+    if (hasOwnerAccount(db)) {
+      res.status(409).json({
+        code: 'OWNER_EXISTS',
+        message: 'Initial owner setup has already been completed.',
+      });
+      return;
+    }
+
+    const schema = z.object({
+      fullName: z.string().min(2).max(120),
+      email: z.string().email(),
+      phone: z.string().min(6).max(30).optional().or(z.literal('')),
+      password: z.string().min(10).max(128),
+      mfaPin: z.string().min(6).max(12).optional(),
+      secondaryPin: z.string().min(6).max(12).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    const pin = parsed.success ? (parsed.data.secondaryPin ?? parsed.data.mfaPin ?? '') : '';
+    if (!parsed.success || !pin) {
+      rateLimiter.recordFailure(clientIp);
+      res.status(400).json({
+        code: 'VALIDATION_ERROR',
+        message: 'Provide a valid name, email, strong password (10+ chars with upper, lower, number, symbol), and 6-12 digit Secondary Verification PIN.',
+      });
+      return;
+    }
+
+    try {
+      bootstrapInitialOwner(db, {
+        fullName: parsed.data.fullName,
+        email: parsed.data.email,
+        phone: parsed.data.phone || undefined,
+        password: parsed.data.password,
+        mfaPin: pin,
+      });
+      const loginRes = loginWithCredentials(db, parsed.data.email, parsed.data.password, pin);
+      if ('error' in loginRes) {
+        res.status(500).json({ code: 'BOOTSTRAP_LOGIN_ERROR', message: 'Owner created, please sign in.' });
+        return;
+      }
+      rateLimiter.resetAccount(clientIp, parsed.data.email);
+      res.status(201).json(loginRes);
+    } catch (err) {
+      if (err instanceof OwnerBootstrapError) {
+        res.status(err.status).json({ code: err.code, message: err.message });
+        return;
+      }
+      res.status(400).json({ code: 'BOOTSTRAP_ERROR', message: (err as Error).message });
+    }
+  });
+
   const loginSchema = z.object({
     email: z.string().email(),
-    password: z.string().min(4),
-    mfaPin: z.string().optional(),
+    password: z.string().min(1).max(128),
+    mfaPin: z.string().max(24).optional(),
+    secondaryPin: z.string().max(24).optional(),
   });
 
   app.post('/api/auth/login', (req, res) => {
+    const clientIp = getClientIp(req);
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email : undefined;
+    const limit = rateLimiter.check(clientIp, rawEmail);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds ?? 60));
+      writeAuditLog(db, {
+        actorId: null,
+        actorName: rawEmail?.trim().toLowerCase() || clientIp,
+        action: 'LOGIN_RATE_LIMITED',
+        recordType: 'auth',
+        recordId: clientIp,
+        afterObj: { email: rawEmail?.trim().toLowerCase() ?? null },
+      });
+      res.status(429).json({
+        code: 'RATE_LIMITED',
+        message: 'Too many failed login attempts. Please wait before trying again.',
+      });
+      return;
+    }
+
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
+      rateLimiter.recordFailure(clientIp, rawEmail);
       res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Valid email and password required.' });
       return;
     }
-    const result = loginWithCredentials(db, parsed.data.email, parsed.data.password, parsed.data.mfaPin);
+
+    const secondaryPin = parsed.data.secondaryPin ?? parsed.data.mfaPin;
+    const result = loginWithCredentials(db, parsed.data.email, parsed.data.password, secondaryPin);
     if ('error' in result) {
+      // Count invalid password or invalid Secondary Verification PIN toward rate limiter; allow initial 2-step prompt
+      if (!result.mfaRequired || Boolean(secondaryPin?.trim())) {
+        rateLimiter.recordFailure(clientIp, parsed.data.email);
+      }
       res.status(result.mfaRequired ? 403 : 401).json({
         code: result.mfaRequired ? 'MFA_REQUIRED' : 'INVALID_CREDENTIALS',
         message: result.error,
@@ -79,15 +231,25 @@ export function createApp(db: DatabaseSync) {
       });
       return;
     }
+
+    rateLimiter.resetAccount(clientIp, parsed.data.email);
     res.json(result);
   });
 
   app.post('/api/auth/register-customer', (req, res) => {
+    const clientIp = getClientIp(req);
+    const limit = rateLimiter.check(clientIp);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds ?? 60));
+      res.status(429).json({ code: 'RATE_LIMITED', message: 'Too many requests. Please try again later.' });
+      return;
+    }
+
     const schema = z.object({
       fullName: z.string().min(2).max(120),
       phone: z.string().min(6).max(30),
       email: z.string().email(),
-      password: z.string().min(6).max(100),
+      password: z.string().min(8).max(128),
       address: z.string().min(4).max(300),
     });
     const parsed = schema.safeParse(req.body);
@@ -108,11 +270,11 @@ export function createApp(db: DatabaseSync) {
       db.prepare(`
         INSERT INTO customers (id, company_id, name, phone, email, address, credit_limit_cents, payment_terms_days, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)
-      `).run(custId, COMPANY_ID, parsed.data.fullName.trim(), parsed.data.phone.trim(), parsed.data.email.trim(), parsed.data.address.trim(), now);
+      `).run(custId, COMPANY_ID, parsed.data.fullName.trim(), parsed.data.phone.trim(), parsed.data.email.trim().toLowerCase(), parsed.data.address.trim(), now);
       db.prepare(`
         INSERT INTO users (id, company_id, email, full_name, phone, password_hash, role_id, mfa_enabled, customer_id, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'role-customer', 0, ?, ?)
-      `).run(userId, COMPANY_ID, parsed.data.email.trim(), parsed.data.fullName.trim(), parsed.data.phone.trim(), hashPassword(parsed.data.password), custId, now);
+      `).run(userId, COMPANY_ID, parsed.data.email.trim().toLowerCase(), parsed.data.fullName.trim(), parsed.data.phone.trim(), hashPassword(parsed.data.password), custId, now);
       db.exec('COMMIT;');
     } catch (err) {
       db.exec('ROLLBACK;');
@@ -120,6 +282,10 @@ export function createApp(db: DatabaseSync) {
       return;
     }
     const loginRes = loginWithCredentials(db, parsed.data.email, parsed.data.password);
+    if ('error' in loginRes) {
+      res.status(500).json({ code: 'REGISTER_LOGIN_FAILED', message: 'Account created, please sign in.' });
+      return;
+    }
     res.status(201).json(loginRes);
   });
 
@@ -129,7 +295,7 @@ export function createApp(db: DatabaseSync) {
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
     if (req.authToken) {
-      db.prepare(`DELETE FROM auth_sessions WHERE token = ?`).run(req.authToken);
+      invalidateSession(db, req.authToken);
     }
     res.json({ ok: true });
   });
